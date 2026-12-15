@@ -10,3 +10,6 @@ sysc = ss ( G ) ;
 
 % plot
 damp(sysc)
+Ts = 0.3;
+discrete_ss = c2d(sysc, Ts, 'zoh') ; 
+disp(discrete_ss)
