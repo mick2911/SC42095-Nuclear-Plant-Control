@@ -3,7 +3,6 @@ run('q1_discretization.m');
 close all;
 
 t = 0:Ts:4.5;
-fig_dir = fullfile('..', 'report', 'figures');
 
 % Sweep 1: Vary R + Q const.
 Q = Cd' * Cd; % Q = diag(0, 0, 6.25)
@@ -96,7 +95,8 @@ figure;
 hold on;
 stairs(t, u_q6);
 yline(20, '--r');
-yline(-20, '--r');
+yline(-20, '--r', 'HandleVisibility', 'off');
+legend('u[k]', 'Limit (\pm 20)');
 grid on;
 xlabel('Time (s)');
 ylabel('Control input u[k]');
@@ -150,9 +150,9 @@ u_final = step(ss(Phi - Gamma*K_final, Gamma*Kr_final, -K_final, Kr_final, Ts), 
 
 figure;
 hold on;
-stairs(t, y_q6, 'DisplayName', 'Q6 unconstrained');
-stairs(t, y_final, 'DisplayName', 'Q7 retuned (q2 = 0.3, R = 0.002)');
-legend('Location', 'southeast');
+stairs(t, y_q6);
+stairs(t, y_final);
+legend('Unconstrained', 'Retuned', 'Location', 'southeast');
 grid on;
 xlabel('Time (s)');
 ylabel('Output');
@@ -161,7 +161,71 @@ figure;
 hold on;
 stairs(t, u_final);
 yline(20, '--r');
-yline(-20, '--r');
+yline(-20, '--r', 'HandleVisibility', 'off');
+legend('u[k]', 'Limit (\pm 20)');
 grid on;
 xlabel('Time (s)');
 ylabel('Control input u[k]');
+
+
+%% Q8 - Input delay
+
+% Testing Q6 controller with 1-step delay at Ts = 0.04
+Phi_d0 = [Phi, Gamma; zeros(1, 4)];
+Gamma_d0 = [zeros(3, 1); 1];
+Cd_d = [Cd, 0];
+
+y_delay_04 = step(ss(Phi_d0 - Gamma_d0*[K_q6, 0], Gamma_d0*Kr_q6, Cd_d, 0, Ts), t);
+
+figure;
+hold on;
+stairs(t, y_q6);
+stairs(t, y_delay_04);
+legend('No delay', 'With delay', 'Location', 'southeast'); grid on;
+xlabel('Time (s)'); ylabel('Output');
+
+% Now increase to Ts = 0.08
+Ts_d = 0.08;
+t_d = 0:Ts_d:4.5;
+[Phi2, Gamma2, ~, ~] = ssdata(c2d(sysc, Ts_d, 'zoh'));
+
+Phi_d = [Phi2, Gamma2; zeros(1, 4)];
+Gamma_d = [zeros(3, 1); 1];
+
+% Construct 3-state LQ (ignoring delay) with 1-step delay
+K_3 = dlqr(Phi2, Gamma2, diag([0 0.1 6.25]), 0.0005);
+Kr_3 = 1 / (Cd * ((eye(3) - (Phi2 - Gamma2*K_3)) \ Gamma2));
+y_uncomp = step(ss(Phi_d - Gamma_d*[K_3, 0], Gamma_d*Kr_3, Cd_d, 0, Ts_d), t_d);
+
+% Redesign to 4-state DLQR and tune q2
+R_d = 0.0005;
+q2_values = [0 0.1 0.2 0.3 1];
+
+fprintf('\n--- Tuning 4-state DLQR ---\n');
+for q2 = q2_values
+    Q_d = diag([0 q2 6.25 0]);
+    K_d = dlqr(Phi_d, Gamma_d, Q_d, R_d);
+    Kr_d = 1 / (Cd_d * ((eye(4) - (Phi_d - Gamma_d*K_d)) \ Gamma_d));
+    y_d = step(ss(Phi_d - Gamma_d*K_d, Gamma_d*Kr_d, Cd_d, 0, Ts_d), t_d);
+
+    info = stepinfo(y_d, t_d, 1, 'SettlingTimeThreshold', 0.01);
+    fprintf('q2 = %-4g | OS = %5.2f%% | Ts(1%%) = %4.2fs\n', ...
+        q2, info.Overshoot, info.SettlingTime);
+end
+
+% 4-state controller (q2 = 0.2)
+[K_q8, ~, poles_q8] = dlqr(Phi_d, Gamma_d, diag([0 0.2 6.25 0]), R_d);
+Kr_q8 = 1 / (Cd_d * ((eye(4) - (Phi_d - Gamma_d*K_q8)) \ Gamma_d));
+y_q8 = step(ss(Phi_d - Gamma_d*K_q8, Gamma_d*Kr_q8, Cd_d, 0, Ts_d), t_d);
+
+fprintf('\n--- Q8 Controller ---\n');
+fprintf('K_q8  = [%.4f  %.4f  %.4f  %.4f],  Kr_q8 = %.4f\n', K_q8, Kr_q8);
+disp('poles_q8 ='); disp(poles_q8.');
+
+figure;
+hold on;
+stairs(t_d, y_uncomp);
+stairs(t_d, y_q8);
+legend('Uncompensated', 'Redesigned', 'Location', 'southeast');
+grid on;
+xlabel('Time (s)'); ylabel('Output');
